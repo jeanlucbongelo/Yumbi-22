@@ -1,0 +1,91 @@
+name: Construire l'APK YUMBI CITY BOBANGI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Compiler l'APK
+        run: |
+          set -e
+          ZIP="$(ls ./*.zip | sort -V | tail -1)"
+          echo "Zip utilise : $ZIP"
+          unzip -q "$ZIP" -d projet
+          cd "$(dirname "$(find projet -name pubspec.yaml | head -1)")"
+          flutter create --org com.bongelo --project-name yumbi_city_bobangi --platforms=android /tmp/base
+          cp -r /tmp/base/android ./android
+
+          # --- FIX compileSdk 36 dans le vrai fichier ---
+          python3 - <<'PY'
+          import pathlib, re
+          f = pathlib.Path("android/app/build.gradle.kts")
+          if f.exists():
+              s = f.read_text(encoding='utf-8')
+              s = re.sub(r'compileSdk\s*=\s*\d+', 'compileSdk = 36', s)
+              s = re.sub(r'minSdk\s*=\s*\d+', 'minSdk = 21', s)
+              f.write_text(s, encoding='utf-8')
+              print("build.gradle.kts patche -> compileSdk 36")
+          else:
+              print("build.gradle.kts introuvable, on laisse celui de Flutter")
+          PY
+
+          pip install --break-system-packages -q pillow || true
+          python3 - <<'PY'
+          import re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          s = re.sub(r'android:label="[^"]*"', 'android:label="YUMBI CITY BOBANGI"', s, count=1)
+          open(p, 'w', encoding='utf-8').write(s)
+          try:
+              from PIL import Image, ImageDraw
+              import os
+              if os.path.exists('assets/game/bongelo.jpg'):
+                  im = Image.open('assets/game/bongelo.jpg').convert('RGB')
+                  for d, px in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
+                      ic = im.resize((px, px), Image.LANCZOS).convert('RGBA')
+                      mask = Image.new('L', (px, px), 0)
+                      ImageDraw.Draw(mask).rounded_rectangle((0, 0, px - 1, px - 1), radius=int(px * 0.2), fill=255)
+                      ic.putalpha(mask)
+                      ImageDraw.Draw(ic).rounded_rectangle((0, 0, px - 1, px - 1), radius=int(px * 0.2), outline=(255, 214, 63, 255), width=max(2, int(px * 0.07)))
+                      ic.save('android/app/src/main/res/mipmap-%s/ic_launcher.png' % d)
+              else:
+                  print('Icone non trouvee, on garde icone par defaut')
+          except Exception as e:
+              print('Icone non remplacee:', e)
+          PY
+          flutter pub get
+          flutter build apk --release
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/out/YUMBI-CITY-BOBANGI.apk"
+
+      - name: Envoyer l'APK dans Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YUMBI-CITY-BOBANGI-APK
+          path: out/YUMBI-CITY-BOBANGI.apk
+
+      - name: Publier l'APK (Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: YUMBI CITY BOBANGI v1.0.${{ github.run_number }}
+          files: out/YUMBI-CITY-BOBANGI.apk
